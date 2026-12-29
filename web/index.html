@@ -2,14 +2,369 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Qt WASM Playground</title>
 <style>
-html, body { margin: 0; height: 100%; background: #202124; }
-iframe { width: 100%; height: 100%; border: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ddd; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+#app { display: flex; flex-direction: column; height: 100dvh; }
+header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #252526; border-bottom: 1px solid #3c3c3c; flex: none; }
+.brand { font-weight: 600; font-size: 14px; margin-right: auto; color: #4fc3f7; }
+.status { font-size: 11px; color: #aaa; max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status.ok { color: #8bc34a; }
+.status.err { color: #ef5350; }
+.status.busy { color: #ffca28; }
+button { background: #3a3d41; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+button.primary { background: #0e639c; border-color: #1177bb; }
+button:disabled { opacity: .5; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#editorPane { flex: 1; min-height: 0; position: relative; }
+#editor, #fallback { position: absolute; inset: 0; }
+#fallback { display: none; width: 100%; height: 100%; border: 0; outline: 0; resize: none; background: #1e1e1e; color: #d4d4d4; font-family: Consolas, Menlo, monospace; font-size: 14px; padding: 10px; }
+#preview { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid #3c3c3c; background: #fff; }
+body.view-only #editorPane { display: none; }
+body.view-only #preview { border-top: 0; }
+@media (min-width: 820px) {
+  main { flex-direction: row; }
+  #preview { border-top: 0; border-left: 1px solid #3c3c3c; }
+}
+dialog { background: #252526; color: #eee; border: 1px solid #555; border-radius: 10px; padding: 16px; width: min(92vw, 420px); }
+dialog::backdrop { background: rgba(0,0,0,.6); }
+dialog h3 { margin: 0 0 8px; font-size: 15px; }
+dialog p { font-size: 12px; color: #aaa; line-height: 1.5; margin: 0 0 10px; }
+dialog input { width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #555; background: #1e1e1e; color: #eee; font-size: 13px; margin-bottom: 12px; }
+.dlg-btns { display: flex; gap: 8px; justify-content: flex-end; }
 </style>
 </head>
 <body>
-<iframe src="app.html?v=__BUILD__&keyboard-input=1"></iframe>
+<div id="app">
+  <header>
+    <span class="brand">Qt Playground</span>
+    <span id="status" class="status">未设置 Token</span>
+    <button id="btnView">界面</button>
+    <button id="btnToken">Token</button>
+    <button id="btnRun" class="primary">运行</button>
+  </header>
+  <main>
+    <section id="editorPane">
+      <div id="editor"></div>
+      <textarea id="fallback" spellcheck="false"></textarea>
+    </section>
+    <iframe id="preview" src="app.html?v=__BUILD__&keyboard-input=1" title="Qt WebAssembly"></iframe>
+  </main>
+</div>
+<dialog id="tokenDlg">
+  <h3>GitHub Token</h3>
+  <p>需要一个 fine-grained token：只选 NB-Y/qt-playground，权限给 Contents: Read and write。Token 只保存在本机浏览器里。</p>
+  <input id="tokenInput" type="password" placeholder="github_pat_...">
+  <div class="dlg-btns">
+    <button id="btnClearToken" type="button">清除</button>
+    <button id="btnCloseDlg" type="button">关闭</button>
+    <button id="btnSaveToken" type="button" class="primary">保存</button>
+  </div>
+</dialog>
+<script>
+const OWNER = 'NB-Y', REPO = 'qt-playground', FILE = 'src/main.cpp';
+const DEFAULT_CODE = `#include <QApplication>
+#include <QWidget>
+#include <QLabel>
+#include <QVBoxLayout>
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    QWidget w;
+    w.resize(400, 300);
+    auto *box = new QVBoxLayout(&w);
+    box->addWidget(new QLabel(QString::fromUtf8("Qt WASM 跑起来了")));
+    w.show();
+    return app.exec();
+}
+`;
+let token = localStorage.getItem('qtplay_token') || '';
+let editor = null;
+let MONACO_BASE = '';
+const statusEl = document.getElementById('status');
+const btnRun = document.getElementById('btnRun');
+const btnView = document.getElementById('btnView');
+const preview = document.getElementById('preview');
+const tokenDlg = document.getElementById('tokenDlg');
+const tokenInput = document.getElementById('tokenInput');
+const fallback = document.getElementById('fallback');
+function setStatus(msg, cls) {
+  statusEl.textContent = msg;
+  statusEl.className = 'status' + (cls ? ' ' + cls : '');
+}
+function refreshTokenStatus() {
+  if (token) setStatus('已设置 Token', 'ok');
+  else setStatus('未设置 Token');
+}
+refreshTokenStatus();
+btnToken.onclick = () => {
+  tokenInput.value = token;
+  tokenDlg.showModal();
+};
+btnCloseDlg.onclick = () => tokenDlg.close();
+btnSaveToken.onclick = () => {
+  token = tokenInput.value.trim();
+  if (token) localStorage.setItem('qtplay_token', token);
+  else localStorage.removeItem('qtplay_token');
+  tokenDlg.close();
+  refreshTokenStatus();
+};
+btnClearToken.onclick = () => {
+  token = '';
+  localStorage.removeItem('qtplay_token');
+  tokenInput.value = '';
+  refreshTokenStatus();
+};
+btnView.onclick = () => {
+  document.body.classList.toggle('view-only');
+  btnView.textContent = document.body.classList.contains('view-only') ? '代码' : '界面';
+  if (editor) setTimeout(() => editor.layout(), 60);
+};
+const QT_WORDS = [
+  ['QApplication','Class','Widgets','Qt 应用程序对象'],
+  ['QWidget','Class','Widgets','基础窗口控件'],
+  ['QMainWindow','Class','Widgets','带菜单栏/工具栏的主窗口'],
+  ['QLabel','Class','Widgets','文字标签'],
+  ['QPushButton','Class','Widgets','按钮'],
+  ['QLineEdit','Class','Widgets','单行输入框'],
+  ['QTextEdit','Class','Widgets','多行文本框'],
+  ['QVBoxLayout','Class','Widgets','垂直布局'],
+  ['QHBoxLayout','Class','Widgets','水平布局'],
+  ['QGridLayout','Class','Widgets','网格布局'],
+  ['QTableWidget','Class','Widgets','表格控件'],
+  ['QTableWidgetItem','Class','Widgets','表格单元格项'],
+  ['QMessageBox','Class','Widgets','消息弹窗'],
+  ['QFileDialog','Class','Widgets','文件选择对话框'],
+  ['QTimer','Class','Core','定时器'],
+  ['QAction','Class','Gui','菜单/工具栏动作'],
+  ['QMenu','Class','Widgets','下拉菜单'],
+  ['QMenuBar','Class','Widgets','菜单栏'],
+  ['QStatusBar','Class','Widgets','状态栏'],
+  ['QListWidget','Class','Widgets','列表控件'],
+  ['QComboBox','Class','Widgets','下拉选择框'],
+  ['QSpinBox','Class','Widgets','数字微调框'],
+  ['QString','Class','Core','Qt 字符串类'],
+  ['QSizePolicy','Class','Widgets','尺寸策略'],
+  ['setWindowTitle','Method','','设置窗口标题'],
+  ['setText','Method','','设置控件文字'],
+  ['text','Method','','读取控件文字'],
+  ['setFixedHeight','Method','','固定高度'],
+  ['setMinimumHeight','Method','','最小高度'],
+  ['setFixedSize','Method','','固定宽高'],
+  ['setSizePolicy','Method','','设置尺寸策略'],
+  ['setAlignment','Method','','设置对齐方式'],
+  ['setSpacing','Method','','设置布局间距'],
+  ['setContentsMargins','Method','','设置布局边距'],
+  ['addWidget','Method','','向布局添加控件'],
+  ['addLayout','Method','','向布局添加子布局'],
+  ['addStretch','Method','','添加弹性空白'],
+  ['setRowStretch','Method','','设置行拉伸权重'],
+  ['setColumnStretch','Method','','设置列拉伸权重'],
+  ['setLayout','Method','','给窗口设置布局'],
+  ['resize','Method','','设置窗口大小'],
+  ['show','Method','','显示窗口'],
+  ['close','Method','','关闭窗口'],
+  ['connect','Function','','连接信号与槽'],
+  ['exec','Method','','启动事件循环'],
+  ['setStyleSheet','Method','','设置 QSS 样式'],
+  ['setEnabled','Method','','设置启用状态'],
+  ['setVisible','Method','','设置是否可见'],
+  ['setShortcut','Method','','设置快捷键'],
+  ['triggered','Signal','','QAction 被触发'],
+  ['clicked','Signal','','按钮被点击'],
+  ['timeout','Signal','','定时器超时'],
+  ['addAction','Method','','向菜单/工具栏添加动作'],
+  ['addMenu','Method','','添加菜单'],
+  ['setMenuBar','Method','','设置菜单栏'],
+  ['addToolBar','Method','','添加工具栏'],
+  ['setStatusBar','Method','','设置状态栏'],
+  ['showMessage','Method','','状态栏显示消息'],
+  ['insertRow','Method','','表格插入行'],
+  ['removeRow','Method','','表格删除行'],
+  ['setRowCount','Method','','设置表格行数'],
+  ['rowCount','Method','','获取表格行数'],
+  ['setItem','Method','','设置表格单元格'],
+  ['setColumnCount','Method','','设置表格列数'],
+  ['setHorizontalHeaderLabels','Method','','设置表头文字'],
+  ['horizontalHeader','Method','','获取表头'],
+  ['setStretchLastSection','Method','','最后一列拉伸'],
+  ['setCurrentText','Method','','设置下拉框当前文字'],
+  ['currentText','Method','','获取下拉框当前文字'],
+  ['toInt','Method','','QString 转 int'],
+  ['fromUtf8','Method','','从 UTF-8 创建 QString'],
+  ['int','Keyword','','整型'],
+  ['void','Keyword','','无返回值'],
+  ['bool','Keyword','','布尔型'],
+  ['char','Keyword','','字符型'],
+  ['double','Keyword','','双精度浮点'],
+  ['float','Keyword','','单精度浮点'],
+  ['return','Keyword','','返回'],
+  ['if','Keyword','','条件判断'],
+  ['else','Keyword','','否则'],
+  ['for','Keyword','','循环'],
+  ['while','Keyword','','while 循环'],
+  ['class','Keyword','','类'],
+  ['struct','Keyword','','结构体'],
+  ['public','Keyword','','公有'],
+  ['private','Keyword','','私有'],
+  ['protected','Keyword','','保护'],
+  ['virtual','Keyword','','虚函数'],
+  ['override','Keyword','','重写'],
+  ['const','Keyword','','常量'],
+  ['static','Keyword','','静态'],
+  ['new','Keyword','','创建对象'],
+  ['delete','Keyword','','释放对象'],
+  ['#include','Keyword','','包含头文件'],
+  ['using namespace std;','Keyword','','使用标准命名空间'],
+  ['true','Keyword','','真'],
+  ['false','Keyword','','假'],
+  ['nullptr','Keyword','','空指针'],
+  ['auto','Keyword','','自动类型推导'],
+  ['signals:','Keyword','','Qt 信号区段'],
+  ['public slots:','Keyword','','Qt 槽函数区段'],
+  ['emit','Keyword','','发射信号'],
+  ['Qt::AlignCenter','Constant','','居中对齐'],
+  ['Qt::AlignRight','Constant','','右对齐'],
+  ['Qt::AlignLeft','Constant','','左对齐'],
+  ['QSizePolicy::Expanding','Constant','','扩展尺寸策略'],
+  ['QSizePolicy::Preferred','Constant','','优先尺寸策略'],
+  ['QSizePolicy::Fixed','Constant','','固定尺寸策略'],
+];
+const QT_SNIPPETS = [
+  { key: 'main', code: 'int main(int argc, char *argv[]) {\n    QApplication app(argc, argv);\n    $0\n    return app.exec();\n}', doc: 'main 函数模板' },
+  { key: 'connect', code: 'connect(${1:sender}, &${2:Class}::${3:signal}, this, [=](${4}) {\n    $0\n});', doc: '连接信号与槽（lambda）' },
+  { key: 'qwidget', code: 'QWidget ${1:w};\n${1:w}.resize(${2:400}, ${3:300});\n$0', doc: '创建一个窗口' },
+  { key: 'qlabel', code: 'auto *${1:label} = new QLabel(QString::fromUtf8("${2:文本}"));\nbox->addWidget(${1:label});$0', doc: '创建并添加标签' },
+  { key: 'qbutton', code: 'auto *${1:btn} = new QPushButton("${2:按钮}");\nbox->addWidget(${1:btn});$0', doc: '创建并添加按钮' },
+];
+const VS_TASK = {
+  triggerCharacters: ['.', ':', '<', '=', '(', '#'],
+  provideCompletionItems(model, position) {
+    const word = model.getWordUntilPosition(position);
+    const range = { startLineNumber: position.lineNumber, endLineNumber: position.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
+    const suggestions = [];
+    for (const [label, kind, detail, doc] of QT_WORDS) {
+      let k = monaco.languages.CompletionItemKind.Keyword;
+      if (kind === 'Class') k = monaco.languages.CompletionItemKind.Class;
+      else if (kind === 'Method') k = monaco.languages.CompletionItemKind.Method;
+      else if (kind === 'Function') k = monaco.languages.CompletionItemKind.Function;
+      else if (kind === 'Signal') k = monaco.languages.CompletionItemKind.Event;
+      else if (kind === 'Constant') k = monaco.languages.CompletionItemKind.Constant;
+      suggestions.push({ label, kind: k, insertText: label, detail, documentation: doc, range });
+    }
+    for (const s of QT_SNIPPETS) {
+      if (!word.word || s.key.startsWith(word.word.toLowerCase())) {
+        suggestions.push({ label: s.key, kind: monaco.languages.CompletionItemKind.Snippet, insertText: s.code, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, detail: 'snippet', documentation: s.doc, range, sortText: '0' + s.key });
+      }
+    }
+    return { suggestions };
+  }
+};
+function useFallback() {
+  fallback.style.display = 'block';
+  fallback.value = DEFAULT_CODE;
+  setStatus('编辑器加载失败，已切换纯文本模式', 'err');
+}
+function startMonaco() {
+  window.MonacoEnvironment = {
+    getWorkerUrl() {
+      const base = MONACO_BASE + '/';
+      return 'data:text/javascript;charset=utf-8,' + encodeURIComponent("self.MonacoEnvironment={baseUrl:'" + base + "'};importScripts('" + base + 'vs/base/worker/workerMain.js' + "');");
+    }
+  };
+  require.config({ paths: { vs: MONACO_BASE + '/vs' } });
+  require(['vs/editor/editor.main'], function () {
+    monaco.languages.registerCompletionItemProvider('cpp', VS_TASK);
+    editor = monaco.editor.create(document.getElementById('editor'), {
+      value: DEFAULT_CODE,
+      language: 'cpp',
+      theme: 'vs-dark',
+      fontSize: 14,
+      minimap: { enabled: false },
+      automaticLayout: true,
+      quickSuggestions: true,
+      suggestOnTriggerCharacters: true,
+      wordBasedSuggestions: 'off',
+      scrollBeyondLastLine: false,
+      tabSize: 4,
+      padding: { top: 8 }
+    });
+    fetch('https://raw.githubusercontent.com/' + OWNER + '/' + REPO + '/main/' + FILE + '?t=' + Date.now())
+      .then(r => r.ok ? r.text() : Promise.reject())
+      .then(t => editor.setValue(t))
+      .catch(() => {});
+  });
+}
+const CDNS = [
+  'https://cdn.jsdelivr.net/npm/monaco-editor@0.52.2/min',
+  'https://unpkg.com/monaco-editor@0.52.2/min',
+  'https://cdn.bootcdn.net/ajax/libs/monaco-editor/0.52.2/min'
+];
+function loadMonaco(i) {
+  if (i >= CDNS.length) { useFallback(); return; }
+  const s = document.createElement('script');
+  s.src = CDNS[i] + '/vs/loader.js';
+  s.onload = () => { MONACO_BASE = CDNS[i]; startMonaco(); };
+  s.onerror = () => loadMonaco(i + 1);
+  document.head.appendChild(s);
+}
+loadMonaco(0);
+function toBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+async function api(path, opts) {
+  const res = await fetch('https://api.github.com/repos/' + OWNER + '/' + REPO + '/' + path, {
+    ...opts,
+    headers: {
+      'Authorization': 'Bearer ' + token,
+      'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    }
+  });
+  if (!res.ok) {
+    let msg = res.status + ' ' + res.statusText;
+    try { msg = (await res.json()).message || msg; } catch (e) {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+async function waitForRun(sha) {
+  for (let i = 0; i < 120; i++) {
+    const data = await api('actions/runs?branch=main&per_page=10');
+    const run = data.workflow_runs.find(r => r.head_sha === sha);
+    if (run && run.status === 'completed') return run;
+    await new Promise(r => setTimeout(r, 3000));
+  }
+  throw new Error('编译超时');
+}
+btnRun.onclick = async () => {
+  if (!token) { tokenInput.value = ''; tokenDlg.showModal(); return; }
+  const code = editor ? editor.getValue() : fallback.value;
+  btnRun.disabled = true;
+  try {
+    setStatus('提交代码…', 'busy');
+    const cur = await api('contents/' + FILE + '?ref=main');
+    const res = await api('contents/' + FILE, {
+      method: 'PUT',
+      body: JSON.stringify({ message: 'Update main.cpp from playground', content: toBase64(code), branch: 'main', sha: cur.sha })
+    });
+    const sha = res.commit.sha;
+    setStatus('等待云端编译…', 'busy');
+    const run = await waitForRun(sha);
+    if (run.conclusion !== 'success') throw new Error('编译失败 ' + run.html_url);
+    setStatus('编译成功', 'ok');
+    preview.src = 'app.html?v=' + run.id + '&keyboard-input=1';
+  } catch (e) {
+    setStatus('失败：' + e.message, 'err');
+  } finally {
+    btnRun.disabled = false;
+  }
+};
+</script>
 </body>
 </html>
