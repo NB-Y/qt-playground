@@ -45,6 +45,9 @@ jobs:
           cp build/app.* dist/
           cp build/qtloader.js dist/
           cp build/qtlogo.svg dist/ || true
+          VERSION=${{ github.run_number }}
+          sed -i -E "s#(src=\"(app\.js|qtloader\.js|qtlogo\.svg)\")#\1?v=${VERSION}#g" dist/app.html
+          sed -i "s/__BUILD__/${VERSION}/g" dist/index.html
           touch dist/.nojekyll
 
       - uses: actions/configure-pages@v5
