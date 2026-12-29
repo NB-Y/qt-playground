@@ -8,15 +8,18 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #1e1e1e; color: #ddd; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
 #app { display: flex; flex-direction: column; height: 100dvh; }
-header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: #252526; border-bottom: 1px solid #3c3c3c; flex: none; }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px; background: #252526; border-bottom: 1px solid #3c3c3c; flex: none; }
 .brand { font-weight: 600; font-size: 14px; margin-right: auto; color: #4fc3f7; }
-.status { font-size: 11px; color: #aaa; max-width: 45vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status { font-size: 11px; color: #aaa; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status.ok { color: #8bc34a; }
 .status.err { color: #ef5350; }
 .status.busy { color: #ffca28; }
 button { background: #3a3d41; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 6px 10px; font-size: 12px; }
 button.primary { background: #0e639c; border-color: #1177bb; }
+button.active { background: #0e639c; border-color: #1177bb; }
 button:disabled { opacity: .5; }
+.modes { display: flex; gap: 4px; }
+.modes button { padding: 6px 8px; }
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #editorPane { flex: 1; min-height: 0; position: relative; }
 #editor, #fallback { position: absolute; inset: 0; }
@@ -24,6 +27,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #preview { flex: 1; min-height: 0; width: 100%; border: 0; border-top: 1px solid #3c3c3c; background: #fff; }
 body.view-only #editorPane { display: none; }
 body.view-only #preview { border-top: 0; }
+body.code-only #preview { display: none; }
 @media (min-width: 820px) {
   main { flex-direction: row; }
   #preview { border-top: 0; border-left: 1px solid #3c3c3c; }
@@ -41,7 +45,11 @@ dialog input { width: 100%; padding: 8px; border-radius: 6px; border: 1px solid 
   <header>
     <span class="brand">Qt Playground</span>
     <span id="status" class="status">未设置 Token</span>
-    <button id="btnView">界面</button>
+    <div class="modes">
+      <button id="btnSplit" class="active">分屏</button>
+      <button id="btnCode">代码</button>
+      <button id="btnView">界面</button>
+    </div>
     <button id="btnToken">Token</button>
     <button id="btnRun" class="primary">运行</button>
   </header>
@@ -75,7 +83,7 @@ int main(int argc, char *argv[]) {
     QWidget w;
     w.resize(400, 300);
     auto *box = new QVBoxLayout(&w);
-    box->addWidget(new QLabel(QString::fromUtf8("Qt WASM 跑起来了")));
+    box->addWidget(new QLabel(QString::fromUtf8("Qt WASM OK")));
     w.show();
     return app.exec();
 }
@@ -85,6 +93,8 @@ let editor = null;
 let MONACO_BASE = '';
 const statusEl = document.getElementById('status');
 const btnRun = document.getElementById('btnRun');
+const btnSplit = document.getElementById('btnSplit');
+const btnCode = document.getElementById('btnCode');
 const btnView = document.getElementById('btnView');
 const preview = document.getElementById('preview');
 const tokenDlg = document.getElementById('tokenDlg');
@@ -117,11 +127,17 @@ btnClearToken.onclick = () => {
   tokenInput.value = '';
   refreshTokenStatus();
 };
-btnView.onclick = () => {
-  document.body.classList.toggle('view-only');
-  btnView.textContent = document.body.classList.contains('view-only') ? '代码' : '界面';
+function setMode(mode) {
+  document.body.classList.toggle('code-only', mode === 'code');
+  document.body.classList.toggle('view-only', mode === 'view');
+  btnSplit.classList.toggle('active', mode === 'split');
+  btnCode.classList.toggle('active', mode === 'code');
+  btnView.classList.toggle('active', mode === 'view');
   if (editor) setTimeout(() => editor.layout(), 60);
-};
+}
+btnSplit.onclick = () => setMode('split');
+btnCode.onclick = () => setMode('code');
+btnView.onclick = () => setMode('view');
 const QT_WORDS = [
   ['QApplication','Class','Widgets','Qt 应用程序对象'],
   ['QWidget','Class','Widgets','基础窗口控件'],
