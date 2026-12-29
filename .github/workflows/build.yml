@@ -42,7 +42,9 @@ jobs:
         run: |
           mkdir -p dist
           cp web/index.html dist/
-          cp build/app.html build/app.js build/app.wasm dist/
+          cp build/app.* dist/
+          cp build/qtloader.js dist/
+          cp build/qtlogo.svg dist/ || true
           touch dist/.nojekyll
 
       - uses: actions/configure-pages@v5
