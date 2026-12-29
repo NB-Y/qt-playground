@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(qtplay LANGUAGES CXX)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 COMPONENTS Widgets REQUIRED)
+qt_standard_project_setup()
+qt_add_executable(app src/main.cpp)
+target_link_libraries(app PRIVATE Qt6::Widgets)
