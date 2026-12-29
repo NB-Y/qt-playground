@@ -31,7 +31,7 @@ jobs:
           cache: true
 
       - name: Configure
-        run: "$QT_ROOT_DIR/bin/qt-cmake" -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: $QT_ROOT_DIR/bin/qt-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build --parallel
