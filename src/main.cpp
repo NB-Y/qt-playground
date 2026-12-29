@@ -8,7 +8,7 @@ int main(int argc, char *argv[]) {
     QWidget w;
     w.resize(400, 300);
     auto *box = new QVBoxLayout(&w);
-    box->addWidget(new QLabel(QString::fromUtf8("Qt WASM 跑起来了")));
+    box->addWidget(new QLabel(QString::fromUtf8("Qt WASM OK")));
     w.show();
     return app.exec();
 }
